@@ -383,9 +383,9 @@ function App() {
         ]);
 
         if (savedDraft) {
-          setDraft(isDraftEmpty(savedDraft) ? createSampleDraft() : savedDraft);
+          setDraft(isDraftEmpty(savedDraft) ? createEmptyDraft() : savedDraft);
         } else {
-          setDraft(createSampleDraft());
+          setDraft(createEmptyDraft());
         }
 
         if (savedRecords && savedRecords.length > 0) {
@@ -398,7 +398,7 @@ function App() {
         }
       } catch {
         const seededRecords = createSampleRecords();
-        setDraft(createSampleDraft());
+        setDraft(createEmptyDraft());
         setRecords(seededRecords);
         setCurrentRecordId(seededRecords[0].id);
         setSavedSnapshot(JSON.stringify(seededRecords[0].draft));
@@ -707,7 +707,9 @@ function App() {
                   <label className="metric-card metric-card--input">
                     <span>房源名称</span>
                     <input
-                      disabled={isReadOnly}
+                      aria-readonly={isReadOnly}
+                      readOnly={isReadOnly}
+                      className={isReadOnly ? "is-readonly" : ""}
                       value={draft.listingName}
                       placeholder="如：龙柏三村一室一厅"
                       onChange={(event) => setListingField("listingName", event.target.value)}
@@ -716,7 +718,9 @@ function App() {
                   <label className="metric-card metric-card--input">
                     <span>房源地址</span>
                     <input
-                      disabled={isReadOnly}
+                      aria-readonly={isReadOnly}
+                      readOnly={isReadOnly}
+                      className={isReadOnly ? "is-readonly" : ""}
                       value={draft.listingAddress}
                       placeholder="如：上海市闵行区..."
                       onChange={(event) => setListingField("listingAddress", event.target.value)}
@@ -1123,9 +1127,14 @@ function ChecklistRow({
       <label className="check-label">
         <input
           checked={checked}
-          disabled={disabled}
           type="checkbox"
-          onChange={(event) => onToggle(item.id, event.target.checked)}
+          onChange={(event) => {
+            if (disabled) {
+              event.preventDefault();
+              return;
+            }
+            onToggle(item.id, event.target.checked);
+          }}
         />
         <span>{item.label}</span>
       </label>
@@ -1165,10 +1174,14 @@ function DetailFieldControl({ itemId, field, value, disabled, onChange }: Detail
             <label className="option-pill" key={option.id}>
               <input
                 checked={value === option.id}
-                disabled={disabled}
                 name={`${itemId}-${field.id}`}
                 type="radio"
-                onChange={() => onChange(itemId, field.id, option.id)}
+                onChange={() => {
+                  if (disabled) {
+                    return;
+                  }
+                  onChange(itemId, field.id, option.id);
+                }}
               />
               <span>{option.label}</span>
             </label>
@@ -1182,11 +1195,18 @@ function DetailFieldControl({ itemId, field, value, disabled, onChange }: Detail
     <label className="detail-card detail-card--input">
       <input
         aria-label={field.label}
-        disabled={disabled}
+        aria-readonly={disabled}
+        readOnly={disabled}
+        className={disabled ? "is-readonly" : ""}
         inputMode={field.kind === "number" ? "numeric" : "text"}
         placeholder={field.placeholder}
         value={value}
-        onChange={(event) => onChange(itemId, field.id, event.target.value)}
+        onChange={(event) => {
+          if (disabled) {
+            return;
+          }
+          onChange(itemId, field.id, event.target.value);
+        }}
       />
     </label>
   );
