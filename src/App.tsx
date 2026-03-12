@@ -369,6 +369,7 @@ function App() {
   const [isHydrated, setIsHydrated] = useState(false);
   const [storageError, setStorageError] = useState<string>("");
   const [mediaError, setMediaError] = useState<string>("");
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(
     () => Object.fromEntries(checklistSections.map((section) => [section.id, true]))
   );
@@ -632,6 +633,16 @@ function App() {
     setActiveTab("checklist");
   };
 
+  const deleteRecord = (recordId: string) => {
+    setRecords((current) => current.filter((record) => record.id !== recordId));
+
+    if (currentRecordId === recordId) {
+      setCurrentRecordId(null);
+      setSavedSnapshot(null);
+      setChecklistMode("edit");
+    }
+  };
+
   const returnToHistory = () => {
     setActiveTab("history");
     setChecklistMode("preview");
@@ -850,7 +861,7 @@ function App() {
 
             <aside className="sidebar-column">
               <section className="info-panel">
-                <div className="surface info-card">
+                <div className="section-card info-card">
                   <div className="info-card__title">
                     <h3>看房 10 秒评分法</h3>
                     <p>每项输入 0-10 分，方便现场快速判断。</p>
@@ -882,7 +893,7 @@ function App() {
                   </div>
                 </div>
 
-                <div className="surface info-card">
+                <div className="section-card info-card">
                   <div className="info-card__title">
                     <h3>总分判断</h3>
                     <p>当前总分 {totalScore}，建议为“{getScoreBand(totalScore)}”。</p>
@@ -897,7 +908,7 @@ function App() {
                   </div>
                 </div>
 
-                <div className="surface info-card">
+                <div className="section-card info-card">
                   <div className="info-card__title">
                     <h3>A / B / C 梯队</h3>
                     <p>看完后按整体条件和评分归类。</p>
@@ -953,12 +964,32 @@ function App() {
                       <div className="history-card__top">
                         <div>
                           <h2>{getRecordTitle(record)}</h2>
-                          <p>{record.draft.listingAddress || "未填写地址"}</p>
+                          <p className="history-card__address">
+                            {record.draft.listingAddress || "未填写地址"}
+                          </p>
                         </div>
-                        <span>{currentRecordId === record.id ? "当前编辑" : "打开"}</span>
+                        <button
+                          aria-label="删除记录"
+                          className="history-card__delete"
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setPendingDeleteId(record.id);
+                          }}
+                        >
+                          <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path
+                              d="M9 3h6l1 2h4v2H4V5h4l1-2Zm1 7h2v7h-2v-7Zm4 0h2v7h-2v-7ZM7 10h2v7H7v-7Zm-1 10h12l1-12H5l1 12Z"
+                              fill="currentColor"
+                            />
+                          </svg>
+                        </button>
                       </div>
                       <div className="history-card__meta">
-                        <span>进度 {recordChecks} / {totalItems}</span>
+                        <span className="history-card__status">
+                          {currentRecordId === record.id ? "当前记录" : "已保存"}
+                        </span>
+                        <span>{recordChecks} / {totalItems} 项</span>
                         <span>更新于 {getNowLabelFromISO(record.updatedAt)}</span>
                       </div>
                     </button>
@@ -1039,6 +1070,30 @@ function App() {
             >
               ›
             </button>
+          </div>
+        </div>
+      )}
+
+      {pendingDeleteId && (
+        <div className="confirm-modal" role="dialog" aria-label="删除确认" onClick={() => setPendingDeleteId(null)}>
+          <div className="confirm-modal__panel" onClick={(event) => event.stopPropagation()}>
+            <h2>删除这条记录？</h2>
+            <p>删除后无法恢复。</p>
+            <div className="confirm-modal__actions">
+              <button className="action-button" type="button" onClick={() => setPendingDeleteId(null)}>
+                取消
+              </button>
+              <button
+                className="action-button action-button--danger"
+                type="button"
+                onClick={() => {
+                  deleteRecord(pendingDeleteId);
+                  setPendingDeleteId(null);
+                }}
+              >
+                删除
+              </button>
+            </div>
           </div>
         </div>
       )}
