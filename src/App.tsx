@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { checklistSections, scoreBands, scoreRules, tiers } from "./data/checklist";
+import { loadFromStorage, saveToStorage } from "./storage";
 import type { ChecklistDraft, ChecklistItem, DetailField, MediaItem, SavedRecord } from "./types";
 
 const DRAFT_STORAGE_KEY = "kanfang-checklist-draft";
 const RECORDS_STORAGE_KEY = "kanfang-checklist-records";
+const MAX_VIDEO_SIZE_BYTES = 25 * 1024 * 1024;
+const MAX_IMAGE_DIMENSION = 1600;
+const THUMB_DIMENSION = 320;
+const IMAGE_QUALITY = 0.82;
 
 function createPhotoDataUrl(label: string, tone: string, note: string) {
   const svg = `
@@ -56,6 +61,55 @@ function createSampleMedia(): MediaItem[] {
       thumbUrl: createPhotoDataUrl("卫浴", "#E5EDF8", "淋浴区")
     }
   ];
+}
+
+async function fileToDataUrl(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      resolve(typeof reader.result === "string" ? reader.result : "");
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+async function loadImage(dataUrl: string) {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("Image load failed"));
+    image.src = dataUrl;
+  });
+}
+
+function drawResizedImage(
+  image: HTMLImageElement,
+  maxDimension: number,
+  quality: number
+) {
+  const scale = Math.min(1, maxDimension / Math.max(image.width, image.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.width * scale));
+  canvas.height = Math.max(1, Math.round(image.height * scale));
+
+  const context = canvas.getContext("2d");
+  if (!context) {
+    throw new Error("Canvas unavailable");
+  }
+
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", quality);
+}
+
+async function optimizeImageFile(file: File) {
+  const rawDataUrl = await fileToDataUrl(file);
+  const image = await loadImage(rawDataUrl);
+
+  return {
+    url: drawResizedImage(image, MAX_IMAGE_DIMENSION, IMAGE_QUALITY),
+    thumbUrl: drawResizedImage(image, THUMB_DIMENSION, 0.76)
+  };
 }
 
 function createSampleDraft(): ChecklistDraft {
@@ -312,59 +366,69 @@ function App() {
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [checklistMode, setChecklistMode] = useState<"edit" | "preview">("edit");
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
+  const [isHydrated, setIsHydrated] = useState(false);
+  const [storageError, setStorageError] = useState<string>("");
+  const [mediaError, setMediaError] = useState<string>("");
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(
     () => Object.fromEntries(checklistSections.map((section) => [section.id, true]))
   );
 
   useEffect(() => {
-    const savedDraft = window.localStorage.getItem(DRAFT_STORAGE_KEY);
-    const savedRecords = window.localStorage.getItem(RECORDS_STORAGE_KEY);
-
-    if (savedDraft) {
+    async function hydrate() {
       try {
-        const parsedDraft = JSON.parse(savedDraft) as ChecklistDraft;
-        setDraft(isDraftEmpty(parsedDraft) ? createSampleDraft() : parsedDraft);
-      } catch {
-        window.localStorage.removeItem(DRAFT_STORAGE_KEY);
-        setDraft(createSampleDraft());
-      }
-    } else {
-      setDraft(createSampleDraft());
-    }
+        const [savedDraft, savedRecords] = await Promise.all([
+          loadFromStorage<ChecklistDraft>(DRAFT_STORAGE_KEY),
+          loadFromStorage<SavedRecord[]>(RECORDS_STORAGE_KEY)
+        ]);
 
-    if (savedRecords) {
-      try {
-        const parsedRecords = JSON.parse(savedRecords) as SavedRecord[];
-        if (parsedRecords.length === 0) {
+        if (savedDraft) {
+          setDraft(isDraftEmpty(savedDraft) ? createSampleDraft() : savedDraft);
+        } else {
+          setDraft(createSampleDraft());
+        }
+
+        if (savedRecords && savedRecords.length > 0) {
+          setRecords(savedRecords);
+        } else {
           const seededRecords = createSampleRecords();
           setRecords(seededRecords);
           setCurrentRecordId(seededRecords[0].id);
           setSavedSnapshot(JSON.stringify(seededRecords[0].draft));
-        } else {
-          setRecords(parsedRecords);
         }
       } catch {
-        window.localStorage.removeItem(RECORDS_STORAGE_KEY);
         const seededRecords = createSampleRecords();
+        setDraft(createSampleDraft());
         setRecords(seededRecords);
         setCurrentRecordId(seededRecords[0].id);
         setSavedSnapshot(JSON.stringify(seededRecords[0].draft));
+        setStorageError("本地存储初始化失败，已使用测试数据兜底。");
+      } finally {
+        setIsHydrated(true);
       }
-    } else {
-      const seededRecords = createSampleRecords();
-      setRecords(seededRecords);
-      setCurrentRecordId(seededRecords[0].id);
-      setSavedSnapshot(JSON.stringify(seededRecords[0].draft));
     }
+
+    void hydrate();
   }, []);
 
   useEffect(() => {
-    window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
-  }, [draft]);
+    if (!isHydrated) {
+      return;
+    }
+
+    saveToStorage(DRAFT_STORAGE_KEY, draft).catch(() => {
+      setStorageError("草稿保存失败，可能是浏览器存储空间不足。");
+    });
+  }, [draft, isHydrated]);
 
   useEffect(() => {
-    window.localStorage.setItem(RECORDS_STORAGE_KEY, JSON.stringify(records));
-  }, [records]);
+    if (!isHydrated) {
+      return;
+    }
+
+    saveToStorage(RECORDS_STORAGE_KEY, records).catch(() => {
+      setStorageError("历史记录保存失败，可能是浏览器存储空间不足。");
+    });
+  }, [records, isHydrated]);
 
   const checkedCount = useMemo(
     () => Object.values(draft.checks).filter(Boolean).length,
@@ -439,35 +503,70 @@ function App() {
     setActiveTab("checklist");
   };
 
+  const startNewDraft = () => {
+    setCurrentRecordId(null);
+    setDraft(createEmptyDraft());
+    setViewerIndex(null);
+    setChecklistMode("edit");
+    setSavedSnapshot(null);
+    setActiveTab("checklist");
+  };
+
   const appendMedia = async (files: FileList | null) => {
     if (!files || files.length === 0) {
       return;
     }
 
-    const nextMedia = await Promise.all(
-      Array.from(files).map(
-        (file) =>
-          new Promise<MediaItem>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => {
-              const result = typeof reader.result === "string" ? reader.result : "";
-              resolve({
-                id: crypto.randomUUID(),
-                type: file.type.startsWith("video/") ? "video" : "image",
-                url: result,
-                thumbUrl: result,
-                name: file.name
-              });
-            };
-            reader.onerror = () => reject(reader.error);
-            reader.readAsDataURL(file);
-          })
-      )
-    );
+    setMediaError("");
+
+    const acceptedMedia: MediaItem[] = [];
+    const rejectedMessages: string[] = [];
+
+    for (const file of Array.from(files)) {
+      try {
+        if (file.type.startsWith("video/")) {
+          if (file.size > MAX_VIDEO_SIZE_BYTES) {
+            rejectedMessages.push(`${file.name} 超过 25MB，暂不保存。`);
+            continue;
+          }
+
+          const result = await fileToDataUrl(file);
+          acceptedMedia.push({
+            id: crypto.randomUUID(),
+            type: "video",
+            url: result,
+            thumbUrl: result,
+            name: file.name
+          });
+          continue;
+        }
+
+        if (file.type.startsWith("image/")) {
+          const optimized = await optimizeImageFile(file);
+          acceptedMedia.push({
+            id: crypto.randomUUID(),
+            type: "image",
+            url: optimized.url,
+            thumbUrl: optimized.thumbUrl,
+            name: file.name
+          });
+        }
+      } catch {
+        rejectedMessages.push(`${file.name} 处理失败，请重试。`);
+      }
+    }
+
+    if (rejectedMessages.length > 0) {
+      setMediaError(rejectedMessages.join(" "));
+    }
+
+    if (acceptedMedia.length === 0) {
+      return;
+    }
 
     setDraft((current) => ({
       ...current,
-      media: [...current.media, ...nextMedia]
+      media: [...current.media, ...acceptedMedia]
     }));
   };
 
@@ -486,7 +585,7 @@ function App() {
 
   const saveRecord = () => {
     if (currentRecordId && !hasUnsavedChanges) {
-      resetCurrentDraft();
+      startNewDraft();
       return;
     }
 
@@ -505,6 +604,7 @@ function App() {
       );
       setSavedSnapshot(JSON.stringify(draft));
       setChecklistMode("edit");
+      setActiveTab("history");
       return;
     }
 
@@ -520,6 +620,7 @@ function App() {
     setCurrentRecordId(nextRecord.id);
     setSavedSnapshot(JSON.stringify(draft));
     setChecklistMode("edit");
+    setActiveTab("history");
   };
 
   const openRecord = (record: SavedRecord) => {
@@ -551,7 +652,13 @@ function App() {
               className={`top-tab ${activeTab === "checklist" ? "is-active" : ""}`}
               role="tab"
               type="button"
-              onClick={() => setActiveTab("checklist")}
+              onClick={() => {
+                if (activeTab === "history") {
+                  startNewDraft();
+                  return;
+                }
+                setActiveTab("checklist");
+              }}
             >
               清单
             </button>
@@ -573,12 +680,11 @@ function App() {
               <div className="progress-bar" aria-hidden="true">
                 <span style={{ width: `${progress}%` }} />
               </div>
-              <strong>
-                {checkedCount} / {totalItems}
-              </strong>
             </div>
           </div>
         )}
+
+        {storageError && <div className="storage-banner">{storageError}</div>}
       </header>
 
       <main className="content-grid">
@@ -626,7 +732,7 @@ function App() {
                   <div className="media-card__header">
                     <div>
                       <span>照片 / 视频</span>
-                      <p>支持拍照、录视频，或直接上传图片和视频。</p>
+                      <p>支持拍照、录视频，或直接上传图片和视频。图片会自动压缩，视频限制 25MB。</p>
                     </div>
                     <div className="media-actions">
                       <label className="media-action">
@@ -661,6 +767,7 @@ function App() {
                       </label>
                     </div>
                   </div>
+                  {mediaError && <div className="storage-banner">{mediaError}</div>}
                   <div className="media-grid">
                     {draft.media.map((item, index) => (
                       <button
